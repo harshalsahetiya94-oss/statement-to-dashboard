@@ -1,86 +1,82 @@
 # Statement to Dashboard
 
-[![test and deploy](https://github.com/harshalsahetiya94-oss/statement-to-dashboard/actions/workflows/ci-and-pages.yml/badge.svg)](https://github.com/harshalsahetiya94-oss/statement-to-dashboard/actions/workflows/ci-and-pages.yml)
-
-**Live: https://harshalsahetiya94-oss.github.io/statement-to-dashboard/** (try it with the sample data, or drop your own file; nothing is uploaded)
-
-Drop your bank's CSV export. Get clean, categorised transactions and a spending picture. **Everything runs in your browser; nothing is uploaded.**
+**Messy bank exports in, clean categorised data and a spending picture out.** Everything runs in your browser; nothing is uploaded.
 
 ![Dashboard](docs/screenshot-dashboard.png)
 
-## Why
+## The business problem
 
-Every bank exports a different CSV. Dates are day-first or month-first, amounts are `1.234,56` or `1,234.56` or `(45.00)` or `45.00 DR`, the merchant is buried in `POS TESCO STORES 4321 12AUG26`, and pending rows sit next to completed ones. Spreadsheets choke on it; budgeting apps want your login. This tool reads the mess on your own machine and hands back a clean table and a dashboard.
+Every bank exports a different CSV. Dates are day-first or month-first, amounts come as `1.234,56`, `1,234.56`, `(45.00)` or `45.00 DR`, the merchant is buried in `POS TESCO STORES 4321 12AUG26`, pending rows sit next to settled ones, and overlapping exports double-count. Spreadsheets choke on it and budgeting apps want your bank login.
 
-It grew out of a personal finance tracker I built in three rounds during 2026: a command-line categoriser, then a statement reader that used a language model, then a phone-side CSV reader inside a household app. This is the reader, rebuilt as a standalone library with absolute dates, multi-file merge and de-duplication, a rules-based categoriser that needs no model, and recurring-payment detection.
+It is the same problem any finance team has with data from many sources: before anyone can analyse anything, someone has to make the inputs agree. This tool does that step, shows every judgement call it made, and hands back one clean table.
 
 ## What it does
 
-- **Reads** Revolut, AIB, Bank of Ireland, N26, Monzo, Wise, typical US and German exports, and files with no header row (columns are guessed from the data). Delimiter sniffing, quoted cells, header aliases in English and German.
-- **Normalises** dates (day-first vs month-first inferred from the data, with an explicit ambiguity warning), amounts in every notation, currencies, fees (folded into the amount), and merchant names (`POS DUNNES STORES 6781 12AUG26` → `Dunnes Stores`).
-- **Holds back** pending rows and **flags** your own money moving (top-ups, transfers to savings) so they never count as spending.
-- **Merges** several files and removes rows repeated across overlapping exports, while keeping genuine repeats inside one file (two coffees on one day are real).
-- **Categorises** with keyword rules (about 300 built in, Irish, UK, EU, US and Indian merchants). Correct a row, tick *remember*, and the merchant is learned. Your rules stay in your browser's local storage.
-- **Shows** money in and out by month, where it went by category, top merchants, and **recurring payments** (same merchant, steady amount, weekly / monthly / yearly rhythm) with the annualised cost and the next expected date.
-- **Exports** a clean CSV (`date, merchant, category, direction, amount, currency, transfer, description, source`) or JSON.
+- **Reads** Revolut, AIB, Bank of Ireland, N26, Monzo, Wise, typical US and German exports, and files with no header row (columns are guessed from the data).
+- **Normalises** dates (warns when day/month order is ambiguous), every amount notation, currencies, fees, and merchant names (`POS DUNNES STORES 6781 12AUG26` → `Dunnes Stores`).
+- **Holds back** pending rows and **flags** your own money moving between accounts so it never counts as spending.
+- **Merges** several files and removes rows repeated across overlapping exports, while keeping genuine repeats inside one file.
+- **Categorises** with about 300 keyword rules. Correct a row, tick *remember*, and the merchant is learned (stored in your browser only).
+- **Shows** money in and out by month, spend by category, top merchants, and **recurring payments** with annual cost and next expected date.
+- **Exports** a clean CSV or JSON.
 
-## Use it
+## How it works
 
-**In the browser:** open the [hosted app](https://harshalsahetiya94-oss.github.io/statement-to-dashboard/), or run it locally:
-
-```bash
-npm install
-npm run dev
-```
-
-**From the command line:**
-
-```bash
-npm run build:lib
-node bin/statement-parse.mjs statement.csv another.csv            # summary table
-node bin/statement-parse.mjs statement.csv --csv > clean.csv        # clean CSV
-node bin/statement-parse.mjs statement.csv --json                   # JSON
-node bin/statement-parse.mjs statement.csv --rules my-rules.json    # your own keyword → category rules
-node bin/statement-parse.mjs statement.csv --month-first            # when 03/04/2026 means March 4
-```
-
-`my-rules.json` is a list like `[{"keyword": "dunnes", "category": "Groceries"}]`.
-
-**As a library** (TypeScript, zero dependencies):
-
-```ts
-import { parseStatement, mergeStatements, categoriseAll, monthly, byCategory, recurring, toCleanCsv } from "statement-to-dashboard";
-
-const a = parseStatement(textA, { fileName: "revolut.csv" });
-const b = parseStatement(textB, { fileName: "aib.csv" });
-const { transactions } = mergeStatements([a, b]);
-const txs = categoriseAll(transactions);
-console.log(monthly(txs), byCategory(txs), recurring(txs));
-console.log(toCleanCsv(txs));
-```
-
-## How it decides things
+Every judgement is a plain function in `src/lib/`, with a test in `tests/`:
 
 | Question | Rule |
 |---|---|
-| Which column is the date? | Header aliases first (`Date`, `Posted Transactions Date`, `Completed Date`, `Buchungstag`, …). Without a header, the column where most cells parse as dates. |
-| Day-first or month-first? | Count rows where the first number exceeds 12 (must be a day) against rows where the second does. Tie with no evidence: assume day-first and say so. |
-| Debit or credit? | Separate debit/credit columns win. A single amount column uses the sign, brackets, `DR`/`CR` markers, or a type column. |
-| Is it a transfer? | Description mentions top-up, savings, internal transfer, own account, or a money-movement app; refunds are excluded. |
-| Is it recurring? | Three or more spends at one merchant, amounts within 15% of the median, gaps that cluster at 7, 28 to 31, or 365 days. |
-| Is it a duplicate? | Same date, direction, amount and merchant appearing in two different files. |
+| Which column is the date? | Header aliases first (`Date`, `Completed Date`, `Buchungstag`, …). Without a header, the column where most cells parse as dates. |
+| Day-first or month-first? | Count rows where the first number must be a day against rows where the second must be. No evidence: assume day-first and say so. |
+| Debit or credit? | Separate debit/credit columns win; otherwise sign, brackets, `DR`/`CR`, or a type column. |
+| Is it a transfer? | Description mentions top-up, savings, internal transfer or own account; refunds excluded. |
+| Is it recurring? | 3+ spends at one merchant, amounts within 15% of the median, gaps clustering at weekly, monthly or yearly. |
+| Is it a duplicate? | Same date, direction, amount and merchant in two different files. |
 
-Every one of those is a plain function in `src/lib/` with a test in `tests/` against synthetic statements for nine bank dialects. If your bank's export is not read correctly, add its header row to `tests/fixtures/` and open an issue or a pull request.
+TypeScript, zero runtime dependencies in the library; React + Vite for the app; a small CLI in `bin/`.
 
-## Privacy
+## Honest status
 
-The page makes no network requests after it loads. Files are read with the browser's `File.text()` and never leave the tab. Saved rules live in `localStorage` under `std.rules.v1`. There is no analytics, no backend, no account.
+- **Working app, CLI and library**, built for my own finances and rebuilt as a standalone tool. Tested against synthetic statements in nine bank formats (`tests/fixtures/`), plus overlap and recurring-payment cases.
+- 19 tests (`npm test`, all passing on 10 Nov 2026).
+- No users or usage numbers to report; there are none.
+- If your bank's export isn't read correctly, its header row is the fixture I'd need.
 
-## Run the tests
+## Run it
 
 ```bash
+npm install
+npm run dev      # the app at localhost
 npm test
 ```
+
+Command line:
+
+```bash
+npm run build:lib
+node bin/statement-parse.mjs statement.csv another.csv            # summary
+node bin/statement-parse.mjs statement.csv --csv > clean.csv        # clean CSV
+node bin/statement-parse.mjs statement.csv --rules my-rules.json    # your own rules
+node bin/statement-parse.mjs statement.csv --month-first            # when 03/04 means 4 March
+```
+
+As a library:
+
+```ts
+import { parseStatement, mergeStatements, categoriseAll, monthly, byCategory, recurring } from "statement-to-dashboard";
+
+const { transactions } = mergeStatements([parseStatement(a, { fileName: "revolut.csv" }), parseStatement(b, { fileName: "aib.csv" })]);
+const txs = categoriseAll(transactions);
+console.log(monthly(txs), byCategory(txs), recurring(txs));
+```
+
+**Privacy:** no network requests after the page loads, no analytics, no backend, no account. Saved rules live in `localStorage` (`std.rules.v1`).
+
+<!-- Live link removed: GitHub Pages is off while the repo is private (the old link now returns 404). -->
+
+## Screenshots
+
+![Full dashboard](docs/screenshot-full.png)
 
 ## Licence
 
