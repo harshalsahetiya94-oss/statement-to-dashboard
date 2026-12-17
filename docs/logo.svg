@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 160" role="img" aria-label="Statement to Dashboard">
+  <rect width="720" height="160" rx="20" fill="#07090f"/>
+  <g transform="translate(32 32)">
+    <rect width="96" height="96" rx="21" fill="#0e1628" stroke="#1c2740" stroke-width="1.5"/>
+    <rect x="16.5" y="27" width="27" height="5.25" rx="2.6" fill="#8a97b2"/>
+    <rect x="16.5" y="39" width="21" height="5.25" rx="2.6" fill="#8a97b2"/>
+    <rect x="16.5" y="51" width="27" height="5.25" rx="2.6" fill="#8a97b2"/>
+    <rect x="16.5" y="63" width="16.5" height="5.25" rx="2.6" fill="#8a97b2"/>
+    <rect x="52.5" y="51" width="8.25" height="18" rx="2.2" fill="#5b8def"/>
+    <rect x="64.5" y="39" width="8.25" height="30" rx="2.2" fill="#5b8def"/>
+    <rect x="76.5" y="24" width="8.25" height="45" rx="2.2" fill="#f5a524"/>
+  </g>
+  <text x="156" y="78" font-family="-apple-system, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="40" font-weight="700" fill="#e6ebf5" letter-spacing="-0.5">Statement to Dashboard</text>
+  <text x="157" y="114" font-family="-apple-system, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="20" fill="#8a97b2">Every bank, every currency, <tspan fill="#f5a524">one picture</tspan>. In your browser.</text>
+</svg>

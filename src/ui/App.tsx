@@ -1,160 +1,262 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Legend, Cell } from "recharts";
+import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Legend, Cell, ComposedChart, Line, CartesianGrid, ReferenceLine } from "recharts";
 import {
   parseStatement, mergeStatements, categoriseAll, categoriseOne, mergeRules, DEFAULT_RULES, CATEGORIES,
-  monthly, byCategory, topMerchants, recurring, summary, toCleanCsv, toJson,
-  type Transaction, type ParseResult, type Rule,
+  byCategory, topMerchants, recurring, summary, toCleanCsv, toJson, toXlsx, XLSX_MIME,
+  makeManualTransaction, applyEdits, filterTransactions, totals, MANUAL_SOURCE,
+  accountNameFromFile, convertAll, currenciesIn, trend, accountTotals, monthlyByAccount,
+  type Transaction, type ParseResult, type Rule, type Account, type FxSetup, type Converted, type Direction,
 } from "../lib";
 import "./styles.css";
 
 const RULES_KEY = "std.rules.v1";
-const PALETTE = ["#1f5eff", "#0f8a5f", "#d9480f", "#7c3aed", "#0891b2", "#b45309", "#be185d", "#4d7c0f", "#475569", "#9333ea", "#0369a1", "#c2410c"];
+const FX_KEY = "std.fx.v1";
+// Navy-to-steel scale for categories; amber is kept for money out and the main buttons.
+const SCALE = ["#5b8def", "#7aa2f7", "#3d6fd8", "#9db8f5", "#2f57b0", "#b7c9f2", "#4767a8", "#6f86b8", "#8aa0c8", "#2a4580", "#a9b6d3", "#56709e"];
+const C = { out: "#f5a524", in: "#5b8def", net: "#e6ebf5", grid: "#1c2740", tick: "#8a97b2" };
+// Charts sit still for people who ask for reduced motion, and for screenshots (?still).
+const ANIMATE = typeof window === "undefined" || !(new URLSearchParams(location.search).has("still") || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
+const COMMON = ["EUR", "GBP", "USD", "INR", "CHF", "PLN", "SEK", "AED", "CAD", "AUD"];
 
-function loadRules(): Rule[] {
-  try { const raw = localStorage.getItem(RULES_KEY); return raw ? (JSON.parse(raw) as Rule[]) : []; } catch { return []; }
+function load<T>(key: string, fallback: T): T {
+  try { const raw = localStorage.getItem(key); return raw ? (JSON.parse(raw) as T) : fallback; } catch { return fallback; }
 }
-function saveRules(rules: Rule[]) { try { localStorage.setItem(RULES_KEY, JSON.stringify(rules)); } catch { /* private mode */ } }
+function save(key: string, value: unknown) { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* private mode */ } }
 
 function money(n: number, cur: string | null) { return `${cur ? cur + " " : ""}${n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`; }
-function download(name: string, text: string, type: string) {
-  const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; a.click();
+function download(name: string, data: string | Uint8Array, type: string) {
+  const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([data as BlobPart], { type })); a.download = name; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
+const tooltipStyle = { background: "#0e1628", border: "1px solid #1c2740", borderRadius: 8, color: "#e6ebf5", fontSize: 12 };
 
 interface FileEntry { name: string; result: ParseResult }
+interface AccountMeta { name: string; currency: string | null }
 
 export default function App() {
   const [files, setFiles] = useState<FileEntry[]>([]);
-  const [userRules, setUserRules] = useState<Rule[]>(() => loadRules());
+  const [acctMeta, setAcctMeta] = useState<Record<string, AccountMeta>>({});
+  const [fx, setFx] = useState<FxSetup>(() => load(FX_KEY, { base: "EUR", rates: {} }));
+  const [userRules, setUserRules] = useState<Rule[]>(() => load(RULES_KEY, []));
   const [overrides, setOverrides] = useState<Record<string, string>>({});
+  const [added, setAdded] = useState<Transaction[]>([]);
+  const [removed, setRemoved] = useState<Set<string>>(new Set());
   const [month, setMonth] = useState<string>("all");
-  const [filter, setFilter] = useState("");
-  const [onlyUncat, setOnlyUncat] = useState(false);
+  const [query, setQuery] = useState("");
+  const [catFilter, setCatFilter] = useState("");
+  const [dirFilter, setDirFilter] = useState<Direction | "">("");
+  const [acctFilter, setAcctFilter] = useState("");
   const [over, setOver] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  useEffect(() => saveRules(userRules), [userRules]);
+  useEffect(() => save(RULES_KEY, userRules), [userRules]);
+  useEffect(() => save(FX_KEY, fx), [fx]);
+  // A link ending in ?sample opens with the sample data already loaded.
+  useEffect(() => { if (new URLSearchParams(location.search).has("sample")) loadSample(); }, []);
 
   const rules = useMemo(() => mergeRules(userRules, DEFAULT_RULES), [userRules]);
   const merged = useMemo(() => mergeStatements(files.map((f) => f.result)), [files]);
-  const txs = useMemo<Transaction[]>(() => categoriseAll(merged.transactions, rules, false).map((t) => (overrides[t.id] ? { ...t, category: overrides[t.id] } : t)), [merged, rules, overrides]);
-  const currency = useMemo(() => files.map((f) => f.result.meta?.currency).find(Boolean) || null, [files]);
-  const months = useMemo(() => monthly(txs), [txs]);
-  const scoped = useMemo(() => (month === "all" ? txs : txs.filter((t) => t.date.startsWith(month))), [txs, month]);
-  const sum = useMemo(() => summary(scoped, currency), [scoped, currency]);
+  const accounts = useMemo<Account[]>(() => {
+    const list = files.map((f) => ({ source: f.name, name: acctMeta[f.name]?.name || accountNameFromFile(f.name), currency: acctMeta[f.name]?.currency ?? f.result.meta?.currency ?? null }));
+    if (added.some((t) => t.source === MANUAL_SOURCE)) list.push({ source: MANUAL_SOURCE, name: acctMeta[MANUAL_SOURCE]?.name || "Cash and other", currency: acctMeta[MANUAL_SOURCE]?.currency ?? fx.base });
+    return list;
+  }, [files, acctMeta, added, fx.base]);
+
+  const all = useMemo<Transaction[]>(() => {
+    const cat = categoriseAll([...merged.transactions, ...added], rules, false).map((t) => (overrides[t.id] !== undefined ? { ...t, category: overrides[t.id] } : t));
+    return applyEdits(cat, [], removed);
+  }, [merged, added, rules, overrides, removed]);
+  const { converted, pending, missingRates } = useMemo(() => convertAll(all, accounts, fx), [all, accounts, fx]);
+  const currencies = useMemo(() => currenciesIn(all, accounts, fx.base), [all, accounts, fx.base]);
+
+  const trendRows = useMemo(() => trend(converted), [converted]);
+  const byBank = useMemo(() => monthlyByAccount(converted), [converted]);
+  const bankTotals = useMemo(() => accountTotals(converted), [converted]);
+  const scoped = useMemo(() => (month === "all" ? converted : converted.filter((t) => t.date.startsWith(month))), [converted, month]);
+  const sum = useMemo(() => summary(scoped, fx.base), [scoped, fx.base]);
   const cats = useMemo(() => byCategory(scoped), [scoped]);
   const merchants = useMemo(() => topMerchants(scoped, 8), [scoped]);
-  const recur = useMemo(() => recurring(txs), [txs]);
+  const recur = useMemo(() => recurring(converted), [converted]);
 
-  const visible = useMemo(() => {
-    const q = filter.trim().toLowerCase();
-    return scoped.filter((t) => (!onlyUncat || (!t.category && t.direction === "out" && !t.isTransfer)) && (!q || `${t.merchant} ${t.description} ${t.category}`.toLowerCase().includes(q)));
-  }, [scoped, filter, onlyUncat]);
+  const tableRows = useMemo<Converted[]>(() => [...converted, ...pending].sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0)), [converted, pending]);
+  const visible = useMemo(() => filterTransactions(tableRows, { query, category: catFilter, direction: dirFilter, account: acctFilter, month: month === "all" ? "" : month }), [tableRows, query, catFilter, dirFilter, acctFilter, month]);
+  const visibleTotals = useMemo(() => totals(visible.filter((t) => !missingRates.includes(t.originalCurrency))), [visible, missingRates]);
 
-  async function addFiles(list: FileList | File[]) {
+  async function readFiles(list: FileList | File[]) {
     const entries: FileEntry[] = [];
-    for (const f of Array.from(list)) {
-      const text = await f.text();
-      entries.push({ name: f.name, result: parseStatement(text, { fileName: f.name }) });
-    }
-    setFiles((prev) => [...prev, ...entries]);
+    for (const f of Array.from(list)) entries.push({ name: f.name, result: parseStatement(await f.text(), { fileName: f.name }) });
+    setFiles((prev) => [...prev, ...entries.filter((e) => !prev.some((p) => p.name === e.name))]);
   }
   async function loadSample() {
-    const r = await fetch("sample.csv"); const text = await r.text();
-    setFiles([{ name: "sample.csv", result: parseStatement(text, { fileName: "sample.csv" }) }]);
+    const get = async (n: string) => (await fetch(n)).text();
+    const [eur, gbp] = await Promise.all([get("sample.csv"), get("sample-gbp.csv")]);
+    setFiles([
+      { name: "sample.csv", result: parseStatement(eur, { fileName: "sample.csv" }) },
+      { name: "sample-gbp.csv", result: parseStatement(gbp, { fileName: "sample-gbp.csv" }) },
+    ]);
+    setAcctMeta({ "sample.csv": { name: "Current account", currency: "EUR" }, "sample-gbp.csv": { name: "UK account", currency: "GBP" } });
+    // A made-up rate so the sample adds up at once; the panel says to set your own.
+    setFx((f) => ({ base: "EUR", rates: { GBP: 1.17, ...f.rates } }));
   }
+  function clearAll() { setFiles([]); setOverrides({}); setAdded([]); setRemoved(new Set()); setMonth("all"); setAcctMeta({}); }
   function setCategory(t: Transaction, category: string, remember: boolean) {
     setOverrides((o) => ({ ...o, [t.id]: category }));
-    if (remember && t.merchant) {
+    if (remember && t.merchant && t.source !== MANUAL_SOURCE) {
       const keyword = t.merchant.toLowerCase();
       setUserRules((rs) => [{ keyword, category, source: "user" }, ...rs.filter((r) => r.keyword !== keyword)]);
-      setOverrides((o) => { const n = { ...o }; for (const x of txs) if (x.merchant.toLowerCase() === keyword) delete n[x.id]; return n; });
+      setOverrides((o) => { const n = { ...o }; for (const x of all) if (x.merchant.toLowerCase() === keyword) delete n[x.id]; return n; });
     }
   }
+  function removeRow(id: string) { setRemoved((s) => new Set(s).add(id)); }
+  function addRow(t: Transaction) {
+    setAdded((a) => [...a, t]);
+    if (t.category) setOverrides((o) => ({ ...o, [t.id]: t.category }));
+  }
 
-  const empty = files.length === 0;
+  const empty = files.length === 0 && added.length === 0;
+  const months = trendRows.map((r) => r.month);
 
   return (
     <div className="wrap">
       <header>
         <div>
-          <h1>Statement to Dashboard</h1>
-          <p className="sub">Drop your bank's CSV export. Get clean, categorised transactions and a spending picture.</p>
+          <div className="eyebrow"><img src="favicon.svg" alt="" width="22" height="22" />Statement to Dashboard</div>
+          <h1>Every bank, every currency, <span className="accent">one picture</span>.</h1>
+          <p className="sub">Drop your banks' CSV exports. Get clean, categorised transactions, money in and out by month, and a table you can add to, trim and export to Excel.</p>
         </div>
-        <div className="privacy">Runs entirely in your browser. Nothing is uploaded, ever. Open the Network tab if you'd like to check.</div>
+        <div className="privacy"><span className="dot" />Runs entirely in your browser. Nothing is uploaded.</div>
       </header>
 
       <div className={`drop${over ? " over" : ""}`}
         onDragOver={(e) => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)}
-        onDrop={(e) => { e.preventDefault(); setOver(false); addFiles(e.dataTransfer.files); }}
+        onDrop={(e) => { e.preventDefault(); setOver(false); readFiles(e.dataTransfer.files); }}
         onClick={() => inputRef.current?.click()}>
-        <input ref={inputRef} type="file" accept=".csv,text/csv,text/plain" multiple onChange={(e) => e.target.files && addFiles(e.target.files)} />
-        <div className="big">{empty ? "Drop CSV files here, or click to choose" : "Add more files (overlapping rows are de-duplicated)"}</div>
-        <div className="small">Revolut, AIB, Bank of Ireland, N26, Monzo, Wise, most US and EU exports. Several files at once is fine.</div>
+        <input ref={inputRef} type="file" accept=".csv,text/csv,text/plain" multiple onChange={(e) => e.target.files && readFiles(e.target.files)} />
+        <div className="big">{empty ? "Drop CSV files here, or click to choose" : "Add another bank or another month (overlapping rows are de-duplicated)"}</div>
+        <div className="small">Revolut, AIB, Bank of Ireland, N26, Monzo, Wise, most US and EU exports. One file per account; several at once is fine.</div>
       </div>
       <div className="row" style={{ marginTop: 10 }}>
-        <button className="btn" onClick={(e) => { e.stopPropagation(); loadSample(); }}>Try it with sample data</button>
-        {!empty && <button className="btn" onClick={() => { setFiles([]); setOverrides({}); setMonth("all"); }}>Clear</button>}
-        {!empty && <button className="btn" onClick={() => download("transactions-clean.csv", toCleanCsv(txs), "text/csv")}>Export clean CSV</button>}
-        {!empty && <button className="btn" onClick={() => download("transactions.json", toJson(txs), "application/json")}>Export JSON</button>}
+        <button className="btn primary" onClick={(e) => { e.stopPropagation(); loadSample(); }}>Try it with sample data</button>
+        {!empty && <button className="btn" onClick={() => download("transactions.xlsx", toXlsx(converted, { base: fx.base }), XLSX_MIME)}>Export to Excel</button>}
+        {!empty && <button className="btn" onClick={() => download("transactions-clean.csv", toCleanCsv(converted), "text/csv")}>Export CSV</button>}
+        {!empty && <button className="btn" onClick={() => download("transactions.json", toJson(converted), "application/json")}>Export JSON</button>}
+        {!empty && <button className="btn" onClick={clearAll}>Clear</button>}
         {userRules.length > 0 && <span className="muted" style={{ fontSize: 13 }}>{userRules.length} saved rule{userRules.length === 1 ? "" : "s"} <button className="btn link" onClick={() => { if (confirm("Forget all saved category rules?")) setUserRules([]); }}>forget</button></span>}
       </div>
 
       {!empty && (
         <>
-          <div className="panel" style={{ marginTop: 14 }}>
-            <h2>What was read</h2>
-            <ul className="meta">
-              {files.map((f, i) => {
-                const m = f.result.meta;
-                return (
-                  <li key={i}><strong>{f.name}</strong>: {m ? <>{m.rowsParsed} transactions, {m.dateRange?.from} to {m.dateRange?.to}, delimiter “{m.delimiter}”, dates read {m.dayFirst ? "day-first" : "month-first"}{m.guessedColumns ? ", columns guessed (no header)" : ""}{m.rowsHeld ? `, ${m.rowsHeld} pending held` : ""}{m.rowsSkipped ? `, ${m.rowsSkipped} skipped` : ""}.</> : "nothing readable."}
-                    {f.result.warnings.filter((w) => /could be day-first|guessed|Could not|empty|no readable/i.test(w)).map((w, k) => <div key={k} className="warn">⚠ {w}</div>)}
-                  </li>
-                );
-              })}
-              {merged.duplicatesRemoved > 0 && <li>{merged.duplicatesRemoved} duplicate row{merged.duplicatesRemoved === 1 ? "" : "s"} removed across files.</li>}
-            </ul>
+          <div className="grid2" style={{ marginTop: 14 }}>
+            <div className="panel">
+              <h2>Accounts</h2>
+              <table>
+                <thead><tr><th>Account</th><th>Currency</th><th className="num">Rows</th><th>Covers</th></tr></thead>
+                <tbody>
+                  {accounts.map((a) => {
+                    const f = files.find((x) => x.name === a.source);
+                    const m = f?.result.meta;
+                    return (
+                      <tr key={a.source}>
+                        <td><input type="text" aria-label={`Name for ${a.source}`} value={a.name} onChange={(e) => setAcctMeta((s) => ({ ...s, [a.source]: { name: e.target.value, currency: a.currency } }))} /><div className="muted small-note">{a.source}</div></td>
+                        <td>{m?.currency ? <span className="tag">{m.currency}</span> : (
+                          <select aria-label={`Currency for ${a.source}`} value={a.currency || fx.base} onChange={(e) => setAcctMeta((s) => ({ ...s, [a.source]: { name: a.name, currency: e.target.value } }))}>
+                            {[...new Set([fx.base, ...COMMON, ...currencies])].map((c) => <option key={c}>{c}</option>)}
+                          </select>)}</td>
+                        <td className="num">{f ? m?.rowsParsed ?? 0 : added.filter((t) => t.source === MANUAL_SOURCE).length}</td>
+                        <td className="muted" style={{ fontSize: 12 }}>{m?.dateRange ? `${m.dateRange.from} to ${m.dateRange.to}` : f ? "nothing readable" : "added by hand"}
+                          {f?.result.warnings.filter((w) => /could be day-first|guessed|Could not|empty|no readable/i.test(w)).map((w, k) => <div key={k} className="warn">⚠ {w}</div>)}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+              {merged.duplicatesRemoved > 0 && <div className="muted small-note" style={{ marginTop: 8 }}>{merged.duplicatesRemoved} duplicate row{merged.duplicatesRemoved === 1 ? "" : "s"} removed across files.</div>}
+            </div>
+            <div className="panel">
+              <h2>Currencies <span className="hint">everything is added up in one base currency</span></h2>
+              <div className="toolbar">
+                <label>Base currency <select value={fx.base} onChange={(e) => setFx((f) => ({ ...f, base: e.target.value }))}>
+                  {[...new Set([fx.base, ...COMMON, ...currencies])].map((c) => <option key={c}>{c}</option>)}
+                </select></label>
+              </div>
+              {currencies.length > 1 ? (
+                <table>
+                  <thead><tr><th>Currency</th><th>Rate</th><th className="num">Rows</th></tr></thead>
+                  <tbody>{currencies.filter((c) => c !== fx.base).map((c) => (
+                    <tr key={c}>
+                      <td><span className="tag">{c}</span></td>
+                      <td>1 {c} = <input type="number" step="0.0001" min="0" aria-label={`Rate for ${c}`} className={`rate${fx.rates[c] ? "" : " missing"}`} value={fx.rates[c] ?? ""} onChange={(e) => setFx((f) => {
+                        const rates = { ...f.rates }; const v = parseFloat(e.target.value);
+                        if (Number.isFinite(v) && v > 0) rates[c] = v; else delete rates[c];
+                        return { ...f, rates };
+                      })} /> {fx.base}</td>
+                      <td className="num">{[...converted, ...pending].filter((t) => t.originalCurrency === c).length}</td>
+                    </tr>))}
+                  </tbody>
+                </table>
+              ) : <div className="empty">All accounts are in {fx.base}. Add a file in another currency and its rate goes here.</div>}
+              {missingRates.length > 0 && <div className="warn" style={{ marginTop: 8 }}>⚠ Set a rate for {missingRates.join(", ")}. Until then those {pending.length} rows are listed but left out of every total.</div>}
+              <div className="muted small-note" style={{ marginTop: 8 }}>You set the rates; none are fetched, so nothing leaves the browser. Saved in this browser only.</div>
+            </div>
+          </div>
+
+          <div className="panel">
+            <h2>Money in and out, month by month <span className="hint">all accounts in {fx.base}; transfers between your own accounts left out</span></h2>
+            {trendRows.length ? (
+              <ResponsiveContainer width="100%" height={280}>
+                <ComposedChart data={trendRows} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
+                  <CartesianGrid stroke={C.grid} vertical={false} />
+                  <XAxis dataKey="month" fontSize={12} tick={{ fill: C.tick }} stroke={C.grid} />
+                  <YAxis fontSize={12} width={64} tick={{ fill: C.tick }} stroke={C.grid} />
+                  <Tooltip contentStyle={tooltipStyle} formatter={(v: number) => money(v, fx.base)} cursor={{ fill: "rgba(91,141,239,0.08)" }} />
+                  <Legend wrapperStyle={{ fontSize: 12, color: C.tick }} />
+                  <ReferenceLine y={0} stroke={C.grid} />
+                  <Bar dataKey="in" name="In" fill={C.in} isAnimationActive={ANIMATE} radius={[3, 3, 0, 0]} />
+                  <Bar dataKey="out" name="Out" fill={C.out} isAnimationActive={ANIMATE} radius={[3, 3, 0, 0]} />
+                  <Line dataKey="cumulative" isAnimationActive={ANIMATE} name="Running net" stroke={C.net} strokeWidth={2} dot={{ r: 3, fill: C.net }} />
+                </ComposedChart>
+              </ResponsiveContainer>
+            ) : <div className="empty">{pending.length ? "Set the missing exchange rate to see the trend." : "No months yet."}</div>}
           </div>
 
           <div className="toolbar">
             <label>Period <select value={month} onChange={(e) => setMonth(e.target.value)}>
               <option value="all">All ({months.length} month{months.length === 1 ? "" : "s"})</option>
-              {months.map((m) => <option key={m.month} value={m.month}>{m.month}</option>)}
+              {months.map((m) => <option key={m} value={m}>{m}</option>)}
             </select></label>
           </div>
 
           <div className="cards">
-            <div className="card"><div className="k">Money out</div><div className="v out">{money(sum.totalOut, sum.currency)}</div></div>
-            <div className="card"><div className="k">Money in</div><div className="v in">{money(sum.totalIn, sum.currency)}</div></div>
-            <div className="card"><div className="k">Net</div><div className={`v ${sum.net < 0 ? "out" : "in"}`}>{money(sum.net, sum.currency)}</div></div>
+            <div className="card"><div className="k">Money in</div><div className="v in"><span className="cur">{fx.base}</span>{money(sum.totalIn, null)}</div></div>
+            <div className="card"><div className="k">Money out</div><div className="v out"><span className="cur">{fx.base}</span>{money(sum.totalOut, null)}</div></div>
+            <div className="card"><div className="k">Net</div><div className="v"><span className="cur">{fx.base}</span>{money(sum.net, null)}</div></div>
+            <div className="card"><div className="k">Accounts</div><div className="v">{accounts.length}</div></div>
             <div className="card"><div className="k">Transactions</div><div className="v">{sum.count}</div></div>
-            <div className="card"><div className="k">Transfers (excluded)</div><div className="v">{sum.transfers}</div></div>
             <div className="card"><div className="k">Uncategorised</div><div className="v">{sum.uncategorised}</div></div>
           </div>
 
           <div className="grid2">
             <div className="panel">
-              <h2>By month</h2>
-              {months.length ? (
-                <ResponsiveContainer width="100%" height={220}>
-                  <BarChart data={months} margin={{ top: 4, right: 8, left: 0, bottom: 0 }}>
-                    <XAxis dataKey="month" fontSize={12} /><YAxis fontSize={12} width={60} />
-                    <Tooltip formatter={(v: number) => money(v, sum.currency)} /><Legend />
-                    <Bar dataKey="out" name="Out" fill="#d9480f" radius={[3, 3, 0, 0]} />
-                    <Bar dataKey="in" name="In" fill="#0f8a5f" radius={[3, 3, 0, 0]} />
-                  </BarChart>
-                </ResponsiveContainer>
-              ) : <div className="empty">No months.</div>}
+              <h2>By account, by month <span className="hint">net change in {fx.base}, transfers included</span></h2>
+              <div style={{ overflowX: "auto" }}>
+                <table>
+                  <thead><tr><th>Month</th>{byBank.accounts.map((a) => <th key={a} className="num">{a}</th>)}<th className="num">All</th></tr></thead>
+                  <tbody>
+                    {byBank.rows.map((r) => <tr key={r.month}><td>{r.month}</td>{byBank.accounts.map((a) => <td key={a} className={`num ${r.byAccount[a] < 0 ? "out" : ""}`}>{money(r.byAccount[a], null)}</td>)}<td className={`num strong ${r.total < 0 ? "out" : ""}`}>{money(r.total, null)}</td></tr>)}
+                  </tbody>
+                  <tfoot><tr><td>Total in</td>{byBank.accounts.map((a) => <td key={a} className="num">{money(bankTotals.find((b) => b.account === a)?.in ?? 0, null)}</td>)}<td className="num">{money(bankTotals.reduce((s, b) => s + b.in, 0), null)}</td></tr>
+                    <tr><td>Total out</td>{byBank.accounts.map((a) => <td key={a} className="num">{money(bankTotals.find((b) => b.account === a)?.out ?? 0, null)}</td>)}<td className="num">{money(bankTotals.reduce((s, b) => s + b.out, 0), null)}</td></tr></tfoot>
+                </table>
+              </div>
             </div>
             <div className="panel">
               <h2>Where it went {month !== "all" && <span className="tag">{month}</span>}</h2>
               {cats.length ? (
                 <ResponsiveContainer width="100%" height={Math.max(220, cats.length * 26)}>
                   <BarChart data={cats} layout="vertical" margin={{ top: 4, right: 40, left: 8, bottom: 0 }}>
-                    <XAxis type="number" fontSize={12} /><YAxis type="category" dataKey="category" width={120} fontSize={12} />
-                    <Tooltip formatter={(v: number, _n, p) => [`${money(v, sum.currency)} (${p.payload.share}%)`, "Spend"]} />
-                    <Bar dataKey="total" radius={[0, 3, 3, 0]}>{cats.map((_c, i) => <Cell key={i} fill={PALETTE[i % PALETTE.length]} />)}</Bar>
+                    <XAxis type="number" fontSize={12} tick={{ fill: C.tick }} stroke={C.grid} /><YAxis type="category" dataKey="category" width={120} fontSize={12} tick={{ fill: C.tick }} stroke={C.grid} />
+                    <Tooltip contentStyle={tooltipStyle} cursor={{ fill: "rgba(91,141,239,0.08)" }} formatter={(v: number, _n, p) => [`${money(v, fx.base)} (${p.payload.share}%)`, "Spend"]} />
+                    <Bar dataKey="total" isAnimationActive={ANIMATE} radius={[0, 3, 3, 0]}>{cats.map((_c, i) => <Cell key={i} fill={SCALE[i % SCALE.length]} />)}</Bar>
                   </BarChart>
                 </ResponsiveContainer>
               ) : <div className="empty">No spending in this period.</div>}
@@ -163,62 +265,121 @@ export default function App() {
 
           <div className="grid2">
             <div className="panel">
-              <h2>Recurring payments <span className="muted" style={{ fontWeight: 400, fontSize: 12 }}>same merchant, steady amount, steady rhythm</span></h2>
+              <h2>Recurring payments <span className="hint">same merchant, steady amount, steady rhythm</span></h2>
               {recur.length ? (
                 <table><thead><tr><th>Merchant</th><th>Every</th><th className="num">Amount</th><th className="num">Per year</th><th>Next</th></tr></thead>
-                  <tbody>{recur.map((r) => <tr key={r.merchant}><td>{r.merchant}{r.category && <span className="tag">{r.category}</span>}</td><td>{r.cadence === "weekly" ? "week" : r.cadence === "monthly" ? "month" : "year"} ×{r.count}</td><td className="num">{money(r.amount, sum.currency)}</td><td className="num">{money(r.annualised, sum.currency)}</td><td>{r.nextExpected}</td></tr>)}</tbody></table>
+                  <tbody>{recur.map((r) => <tr key={r.merchant}><td>{r.merchant}{r.category && <span className="tag">{r.category}</span>}</td><td className="nw">{r.cadence === "weekly" ? "week" : r.cadence === "monthly" ? "month" : "year"} ×{r.count}</td><td className="num">{money(r.amount, fx.base)}</td><td className="num">{money(r.annualised, fx.base)}</td><td className="nw">{r.nextExpected}</td></tr>)}</tbody></table>
               ) : <div className="empty">Nothing recurring found yet. Three or more months of statements make this useful.</div>}
             </div>
             <div className="panel">
               <h2>Top merchants {month !== "all" && <span className="tag">{month}</span>}</h2>
               {merchants.length ? (
                 <table><thead><tr><th>Merchant</th><th>Category</th><th className="num">Visits</th><th className="num">Total</th></tr></thead>
-                  <tbody>{merchants.map((m) => <tr key={m.merchant}><td>{m.merchant}</td><td>{m.category || <span className="muted">—</span>}</td><td className="num">{m.count}</td><td className="num">{money(m.total, sum.currency)}</td></tr>)}</tbody></table>
+                  <tbody>{merchants.map((m) => <tr key={m.merchant}><td>{m.merchant}</td><td>{m.category || <span className="muted">—</span>}</td><td className="num">{m.count}</td><td className="num">{money(m.total, fx.base)}</td></tr>)}</tbody></table>
               ) : <div className="empty">No spending in this period.</div>}
             </div>
           </div>
 
           <div className="panel">
-            <h2>Transactions <span className="muted" style={{ fontWeight: 400, fontSize: 12 }}>change a category and tick “remember” to teach it the merchant</span></h2>
+            <h2>Transactions <span className="hint">add a row, remove a row, filter; change a category and tick “remember” to teach it the merchant</span></h2>
+            <AddRow accounts={accounts} base={fx.base} currencies={[...new Set([fx.base, ...currencies, ...COMMON])]} seq={added.length} onAdd={addRow} />
             <div className="toolbar">
-              <input type="text" placeholder="Search merchant, description, category" value={filter} onChange={(e) => setFilter(e.target.value)} style={{ minWidth: 260 }} />
-              <label style={{ fontSize: 13 }}><input type="checkbox" checked={onlyUncat} onChange={(e) => setOnlyUncat(e.target.checked)} /> uncategorised only</label>
-              <span className="muted" style={{ fontSize: 13 }}>{visible.length} of {scoped.length}</span>
+              <input type="text" placeholder="Search merchant, description, category" value={query} onChange={(e) => setQuery(e.target.value)} style={{ minWidth: 240 }} aria-label="Search" />
+              <select value={acctFilter} onChange={(e) => setAcctFilter(e.target.value)} aria-label="Account filter">
+                <option value="">All accounts</option>
+                {accounts.map((a) => <option key={a.source} value={a.name}>{a.name}</option>)}
+              </select>
+              <select value={catFilter} onChange={(e) => setCatFilter(e.target.value)} aria-label="Category filter">
+                <option value="">All categories</option>
+                <option value="Uncategorised">Uncategorised</option>
+                {CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
+              </select>
+              <select value={dirFilter} onChange={(e) => setDirFilter(e.target.value as Direction | "")} aria-label="In or out filter">
+                <option value="">In and out</option><option value="in">Money in</option><option value="out">Money out</option>
+              </select>
+              <span className="muted" style={{ fontSize: 13 }}>{visible.length} of {tableRows.length} · in {money(visibleTotals.in, fx.base)} · out {money(visibleTotals.out, fx.base)}</span>
+              {removed.size > 0 && <span className="muted" style={{ fontSize: 13 }}>{removed.size} removed <button className="btn link" onClick={() => setRemoved(new Set())}>restore all</button></span>}
             </div>
             <div style={{ overflowX: "auto" }}>
               <table>
-                <thead><tr><th>Date</th><th>Merchant</th><th>Category</th><th className="num">Amount</th><th>From</th></tr></thead>
+                <thead><tr><th>Date</th><th>Account</th><th>Merchant</th><th>Category</th><th className="num">Amount ({fx.base})</th><th className="num">Original</th><th></th></tr></thead>
                 <tbody>
-                  {visible.slice(0, 400).map((t) => <Row key={t.id} t={t} cur={sum.currency} rules={rules} onSet={setCategory} />)}
+                  {visible.slice(0, 400).map((t) => <Row key={t.id} t={t} base={fx.base} unpriced={missingRates.includes(t.originalCurrency)} rules={rules} onSet={setCategory} onRemove={removeRow} />)}
                 </tbody>
               </table>
               {visible.length > 400 && <div className="empty">Showing the first 400. Narrow the search or pick a month.</div>}
+              {visible.length === 0 && <div className="empty">No rows match these filters.</div>}
             </div>
           </div>
         </>
       )}
-      <footer>Open source, MIT. Built by Harshal Sahetiya. Categories come from keyword rules and your own corrections, which stay in this browser only.</footer>
+      <footer>Open source, MIT. Built by Harshal Sahetiya with Claude Code. Categories, rates and your own corrections stay in this browser only.</footer>
     </div>
   );
 }
 
-function Row({ t, cur, rules, onSet }: { t: Transaction; cur: string | null; rules: Rule[]; onSet: (t: Transaction, c: string, remember: boolean) => void }) {
+function AddRow({ accounts, base, currencies, seq, onAdd }: { accounts: Account[]; base: string; currencies: string[]; seq: number; onAdd: (t: Transaction) => void }) {
+  const [open, setOpen] = useState(false);
+  const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [merchant, setMerchant] = useState("");
+  const [amount, setAmount] = useState("");
+  const [direction, setDirection] = useState<Direction>("out");
+  const [category, setCategory] = useState("");
+  const [account, setAccount] = useState(MANUAL_SOURCE);
+  const [currency, setCurrency] = useState(base);
+  const [error, setError] = useState("");
+  if (!open) return <div className="toolbar"><button className="btn" onClick={() => setOpen(true)}>+ Add a transaction</button></div>;
+  function submit(e: React.FormEvent) {
+    e.preventDefault();
+    const acct = accounts.find((a) => a.source === account);
+    const res = makeManualTransaction({ date, merchant, amount, direction, category, currency: acct && acct.source !== MANUAL_SOURCE ? acct.currency || base : currency }, seq);
+    if (!res.ok) { setError(res.error); return; }
+    onAdd({ ...res.transaction, source: account });
+    setMerchant(""); setAmount(""); setError("");
+  }
+  const fileAccount = account !== MANUAL_SOURCE;
+  return (
+    <form className="addrow" onSubmit={submit}>
+      <input type="date" value={date} onChange={(e) => setDate(e.target.value)} aria-label="Date" />
+      <input type="text" placeholder="Merchant or payer" value={merchant} onChange={(e) => setMerchant(e.target.value)} aria-label="Merchant" />
+      <select value={direction} onChange={(e) => setDirection(e.target.value as Direction)} aria-label="In or out"><option value="out">Out</option><option value="in">In</option></select>
+      <input type="text" inputMode="decimal" placeholder="Amount" value={amount} onChange={(e) => setAmount(e.target.value)} style={{ width: 100 }} aria-label="Amount" />
+      <select value={account} onChange={(e) => setAccount(e.target.value)} aria-label="Account">
+        <option value={MANUAL_SOURCE}>Cash and other</option>
+        {accounts.filter((a) => a.source !== MANUAL_SOURCE).map((a) => <option key={a.source} value={a.source}>{a.name}</option>)}
+      </select>
+      {!fileAccount && <select value={currency} onChange={(e) => setCurrency(e.target.value)} aria-label="Currency">{currencies.map((c) => <option key={c}>{c}</option>)}</select>}
+      <select value={category} onChange={(e) => setCategory(e.target.value)} aria-label="Category">
+        <option value="">Category (optional)</option>
+        {CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
+      </select>
+      <button className="btn primary" type="submit">Add</button>
+      <button className="btn" type="button" onClick={() => { setOpen(false); setError(""); }}>Done</button>
+      {error && <span className="warn" style={{ fontSize: 13 }}>{error}</span>}
+    </form>
+  );
+}
+
+function Row({ t, base, unpriced, rules, onSet, onRemove }: { t: Converted; base: string; unpriced: boolean; rules: Rule[]; onSet: (t: Transaction, c: string, remember: boolean) => void; onRemove: (id: string) => void }) {
   const [remember, setRemember] = useState(true);
   const hit = useMemo(() => categoriseOne(t, rules).rule, [t, rules]);
+  const sign = t.direction === "out" ? "−" : "+";
   return (
-    <tr>
-      <td>{t.date}{t.time && <span className="muted"> {t.time}</span>}</td>
-      <td title={t.description}>{t.merchant}{t.isTransfer && <span className="tag tr">transfer</span>}{t.fee > 0 && <span className="tag">fee {t.fee.toFixed(2)}</span>}</td>
+    <tr className={unpriced ? "unpriced" : undefined}>
+      <td className="nw">{t.date}</td>
+      <td className="muted" style={{ fontSize: 12 }}>{t.account}</td>
+      <td title={t.description}>{t.merchant}{t.isTransfer && <span className="tag tr">transfer</span>}{t.source === MANUAL_SOURCE || t.id.startsWith("manual-") ? <span className="tag">added</span> : null}</td>
       <td>
-        <select value={t.category} onChange={(e) => onSet(t, e.target.value, remember)}>
+        <select value={t.category} onChange={(e) => onSet(t, e.target.value, remember)} aria-label={`Category for ${t.merchant}`}>
           <option value="">— uncategorised —</option>
           {CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
         </select>
         <label title="Save a rule for this merchant" style={{ marginLeft: 6, fontSize: 11 }} className="muted"><input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} /> remember</label>
         {hit?.source === "user" && <span className="tag" title={`your rule: “${hit.keyword}”`}>yours</span>}
       </td>
-      <td className={`num ${t.direction}`}>{t.direction === "out" ? "−" : "+"}{money(t.amount, cur)}</td>
-      <td className="muted" style={{ fontSize: 12 }}>{t.source}</td>
+      <td className={`num ${t.direction}`}>{unpriced ? <span className="muted">needs rate</span> : <>{sign}{money(t.amount, null)}</>}</td>
+      <td className="num muted" style={{ fontSize: 12 }}>{t.originalCurrency !== base ? `${sign}${money(t.originalAmount, t.originalCurrency)}` : ""}</td>
+      <td><button className="btn icon" title="Remove this row" aria-label={`Remove ${t.merchant} on ${t.date}`} onClick={() => onRemove(t.id)}>×</button></td>
     </tr>
   );
 }

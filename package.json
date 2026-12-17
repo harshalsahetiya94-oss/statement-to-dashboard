@@ -1,14 +1,14 @@
 {
   "name": "statement-to-dashboard",
-  "version": "0.1.0",
-  "description": "Turn messy bank-statement CSV exports into clean, categorised transactions and a spending dashboard. Runs entirely in the browser; nothing is uploaded.",
+  "version": "0.2.0",
+  "description": "Bank CSV exports from several banks and currencies in; clean transactions, money in and out by month, and an Excel file out. Runs in the browser; nothing is uploaded.",
   "license": "MIT",
   "author": "Harshal Sahetiya",
   "type": "module",
   "bin": { "statement-parse": "bin/statement-parse.mjs" },
   "main": "dist/lib/index.js",
   "types": "dist/lib/index.d.ts",
-  "files": ["dist/lib", "bin", "README.md", "LICENSE"],
+  "files": ["dist/lib", "bin", "README.md", "CHANGELOG.md", "LICENSE"],
   "scripts": {
     "dev": "vite",
     "build": "vite build",
