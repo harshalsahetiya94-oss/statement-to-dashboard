@@ -11,6 +11,7 @@
 import type { Transaction } from "./parse";
 import { byCategory, recurring } from "./analyse.js";
 import { trend, accountTotals, monthlyByAccount, type Converted } from "./money.js";
+import { scriptJson, type Book } from "./book.js";
 
 type Row = Transaction & { account?: string; originalAmount?: number; originalCurrency?: string };
 
@@ -19,8 +20,12 @@ export interface ReportOptions {
   base: string;
   /** Rates used, 1 unit = rate × base. Shown so the reader can check them. */
   rates?: Record<string, number>;
+  /** Rates set for single months: monthly[currency]["2026-09"]. */
+  monthly?: Record<string, Record<string, number>>;
   /** ISO timestamp for "saved on"; defaults to now. */
   generatedAt?: string;
+  /** Everything needed to carry on next month. Travels inside the file; see book.ts. */
+  book?: Book;
 }
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -90,6 +95,7 @@ export function toOfflineHtml(txs: Row[], opts: ReportOptions): string {
   const transfers = rows.filter((t) => t.isTransfer).length;
   const span = months.length ? `${monthLabel(months[0].month)} to ${monthLabel(months[months.length - 1].month)}` : "no dates";
   const rates = Object.entries(opts.rates || {}).filter(([c, r]) => c !== base && r > 0 && rows.some((t) => t.originalCurrency === c));
+  const monthRates: [string, string, number][] = Object.entries(opts.monthly || {}).flatMap(([c, ms]) => Object.entries(ms).filter(([, r]) => r > 0).map(([m, r]) => [c, m, r] as [string, string, number])).sort((a, b) => (a[0] + a[1] < b[0] + b[1] ? -1 : 1));
   const maxCat = cats[0]?.total || 1;
 
   const data = rows.map((t) => ({
@@ -135,7 +141,7 @@ input,select,button{font:inherit;font-size:13px;padding:5px 8px;border:1px solid
 <div><h1>Money in and out, ${escapeHtml(span)}</h1>
 <p class="sub">${accounts.length} account${accounts.length === 1 ? "" : "s"} · ${rows.length} transactions · every amount in <strong>${escapeHtml(base)}</strong> · saved ${escapeHtml(when.slice(0, 10))}</p></div>
 </header>
-<div class="private">This file contains the transactions it shows. It works offline and sends nothing anywhere. Share it only with people you would show your statements to.</div>
+<div class="private">This file contains the transactions it shows. It works offline and sends nothing anywhere. Share it only with people you would show your statements to.${opts.book ? " <br><strong>Next month:</strong> open Statement to Dashboard, drop this file in, then add the new statements. It carries on from here." : ""}</div>
 
 <div class="cards">
 ${card(`Money in (${escapeHtml(base)})`, fmt(totalIn), "All accounts, transfers between them left out", "in")}
@@ -156,7 +162,7 @@ ${trendSvg(months, base)}</div>
 <tfoot><tr><td>Total in</td>${grid.accounts.map((a) => `<td class="num">${fmt(accounts.find((x) => x.account === a)?.in ?? 0)}</td>`).join("")}<td class="num">${fmt(accounts.reduce((s, x) => s + x.in, 0))}</td></tr>
 <tr><td>Total out</td>${grid.accounts.map((a) => `<td class="num">${fmt(accounts.find((x) => x.account === a)?.out ?? 0)}</td>`).join("")}<td class="num">${fmt(accounts.reduce((s, x) => s + x.out, 0))}</td></tr>
 <tr><td>Original currency</td>${grid.accounts.map((a) => `<td class="num">${escapeHtml(accounts.find((x) => x.account === a)?.currencies.join(", ") ?? "")}</td>`).join("")}<td></td></tr></tfoot></table>
-${rates.length ? `<p class="explain" style="margin-top:10px">Rates used: ${rates.map(([c, r]) => `1 ${escapeHtml(c)} = ${r} ${escapeHtml(base)}`).join(" · ")}. Set by hand when this file was saved.</p>` : ""}</div>
+${rates.length || monthRates.length ? `<p class="explain" style="margin-top:10px">Rates used: ${[...rates.map(([c, r]) => `1 ${escapeHtml(c)} = ${r} ${escapeHtml(base)}`), ...monthRates.map(([c, m, r]) => `${escapeHtml(monthLabel(m))}: 1 ${escapeHtml(c)} = ${r} ${escapeHtml(base)}`)].join(" · ")}. Set by hand when this file was saved.</p>` : ""}</div>
 
 <div class="panel"><h2>Where the money went</h2>
 <p class="explain">Spending by category across all accounts, in ${escapeHtml(base)}. Share is the part of all spending.</p>
@@ -187,7 +193,7 @@ ${recur.map((r) => `<tr><td>${escapeHtml(r.merchant)}</td><td>${escapeHtml(r.cat
 
 <footer>Made with Statement to Dashboard, which runs in the browser and uploads nothing. github.com/harshalsahetiya94-oss/statement-to-dashboard</footer>
 </div>
-<script type="application/json" id="std-data">${json}</script>
+<script type="application/json" id="std-data">${json}</script>${opts.book ? `\n<script type="application/json" id="std-book">${scriptJson(opts.book)}</script>` : ""}
 <script>
 (function(){
 var D=JSON.parse(document.getElementById("std-data").textContent);

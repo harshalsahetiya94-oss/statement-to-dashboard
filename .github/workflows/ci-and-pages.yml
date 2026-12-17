@@ -23,6 +23,7 @@ jobs:
       - run: npm test
       - run: npm run build:lib
       - run: node bin/statement-parse.mjs tests/fixtures/revolut.csv tests/fixtures/aib.csv
+      - run: node bin/statement-parse.mjs --continue public/sample-dashboard-2026-07.html public/sample.csv public/sample-gbp.csv --rate GBP@2026-08=1.18 --uncategorised --save /tmp/dashboard-2026-08.html
       - run: npm run build
       - uses: actions/upload-pages-artifact@v3
         with: { path: dist/app }

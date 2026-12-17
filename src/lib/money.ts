@@ -22,8 +22,10 @@ export interface Account {
 
 export interface FxSetup {
   base: string;
-  /** 1 unit of the key currency = rates[key] units of base. */
+  /** 1 unit of the key currency = rates[key] units of base. Used for every month without its own rate. */
   rates: Record<string, number>;
+  /** Optional rate for one month: monthly[currency]["2026-09"]. Wins over `rates` for that month only. */
+  monthly?: Record<string, Record<string, number>>;
 }
 
 export interface Converted extends Transaction {
@@ -44,11 +46,34 @@ export function rowCurrency(t: Transaction, accounts: Account[], base: string): 
   return (t.currency || accounts.find((a) => a.source === t.source)?.currency || base).toUpperCase();
 }
 
-/** Rate from a currency to base. 1 for the base itself; null when not set. */
-export function rateFor(currency: string, fx: FxSetup): number | null {
-  if (currency.toUpperCase() === fx.base.toUpperCase()) return 1;
-  const r = fx.rates[currency.toUpperCase()];
-  return r && r > 0 && Number.isFinite(r) ? r : null;
+const okRate = (r: unknown): r is number => typeof r === "number" && r > 0 && Number.isFinite(r);
+
+/**
+ * Rate from a currency to base. 1 for the base itself. With a month ("YYYY-MM"),
+ * that month's own rate if one is set, else the rate for all months. null when neither is set.
+ */
+export function rateFor(currency: string, fx: FxSetup, month?: string): number | null {
+  const cur = currency.toUpperCase();
+  if (cur === fx.base.toUpperCase()) return 1;
+  const m = month ? fx.monthly?.[cur]?.[month] : undefined;
+  if (okRate(m)) return m;
+  const r = fx.rates[cur];
+  return okRate(r) ? r : null;
+}
+
+/** Set (or clear, with a bad value) one rate: for all months, or for one month. Returns a new FxSetup. */
+export function setRate(fx: FxSetup, currency: string, value: number, month?: string): FxSetup {
+  const cur = currency.toUpperCase();
+  if (!month) {
+    const rates = { ...fx.rates };
+    if (okRate(value)) rates[cur] = value; else delete rates[cur];
+    return { ...fx, rates };
+  }
+  const forCur = { ...(fx.monthly?.[cur] || {}) };
+  if (okRate(value)) forCur[month] = value; else delete forCur[month];
+  const monthly = { ...(fx.monthly || {}), [cur]: forCur };
+  if (!Object.keys(forCur).length) delete monthly[cur];
+  return { ...fx, monthly };
 }
 
 /** Every currency that appears, base first. */
@@ -66,7 +91,7 @@ export function convertAll(txs: Transaction[], accounts: Account[], fx: FxSetup)
   for (const t of txs) {
     const cur = rowCurrency(t, accounts, fx.base);
     const account = accounts.find((a) => a.source === t.source)?.name || accountNameFromFile(t.source);
-    const rate = rateFor(cur, fx);
+    const rate = rateFor(cur, fx, t.date.slice(0, 7));
     if (rate == null) {
       missing.add(cur);
       pending.push({ ...t, account, originalAmount: t.amount, originalCurrency: cur });

@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.4.0 — 17 Dec 2026
+
+**Carry on month after month**
+- The saved dashboard is now also the save file. It holds every row as the bank gave it, plus everything you changed: account names, rates, categories, edited rows, rows added or removed, your category rules.
+- "Continue from a saved dashboard" opens it again; then add this month's statements. Each new file is matched to its account (by rows it shares with it, or by the same bank's format), and rows already there are skipped. New rows are tagged, and "only new" in the table shows just them.
+- Files with the same account name add up as one account, so January's and February's exports from one bank are one account.
+- Dashboards saved by 0.3.0 open too.
+- A sample of the routine: `?sample=continue` opens a saved July dashboard and adds August.
+
+**Rates by month**
+- Each currency has a rate for all months and, under "by month", a rate for any single month. A new rate no longer rewrites past months. The saved file prints every rate used.
+
+**Edit any row**
+- ✎ on a row changes its date, who, amount, in or out, or account. The bank's version stays underneath; "undo edit" puts it back.
+
+**For AI agents and the command line**
+- `statement-parse --continue dashboard.html new.csv --save next.html`, with `--rate`, `--account` and `--uncategorised`.
+- AGENTS.md: the monthly routine and the rules an agent follows (stay on your computer, never fetch rates, ask before changing anything). The README has a prompt to paste.
+
+**Clearer steps**
+- Five steps for the monthly routine: continue or start, add statements, check accounts and rates, check and tidy, save.
+
+Tests: 44 → 59.
+
 ## 0.3.0 — 17 Dec 2026
 
 **How to use it**

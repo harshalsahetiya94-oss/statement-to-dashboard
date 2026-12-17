@@ -1,6 +1,6 @@
 {
   "name": "statement-to-dashboard",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Bank CSV exports from several banks and currencies in; clean transactions, money in and out by month, and an Excel file out. Runs in the browser; nothing is uploaded.",
   "license": "MIT",
   "author": "Harshal Sahetiya",
@@ -8,7 +8,7 @@
   "bin": { "statement-parse": "bin/statement-parse.mjs" },
   "main": "dist/lib/index.js",
   "types": "dist/lib/index.d.ts",
-  "files": ["dist/lib", "bin", "README.md", "CHANGELOG.md", "LICENSE"],
+  "files": ["dist/lib", "bin", "README.md", "AGENTS.md", "CHANGELOG.md", "LICENSE"],
   "scripts": {
     "dev": "vite",
     "build": "vite build",

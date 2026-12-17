@@ -71,8 +71,8 @@ td.nw { white-space: nowrap; }
 .steps-head { display: flex; align-items: baseline; gap: 12px; margin-bottom: 10px; }
 .steps-head h2 { font-size: 15px; margin: 0; }
 .steps-head .btn.link { margin-left: auto; font-size: 13px; }
-.steps ol { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
-@media (max-width: 900px) { .steps ol { grid-template-columns: 1fr 1fr; } }
+.steps ol { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; }
+@media (max-width: 1000px) { .steps ol { grid-template-columns: 1fr 1fr; } }
 @media (max-width: 560px) { .steps ol { grid-template-columns: 1fr; } }
 .steps li { display: flex; gap: 2px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: #0a1120; font-size: 13px; }
 .steps li p { margin: 4px 0 0; color: var(--muted); font-size: 12.5px; line-height: 1.45; }
@@ -81,3 +81,19 @@ td.nw { white-space: nowrap; }
 .steps li.done .stepno { background: #1d3a6e; color: #e6ebf5; }
 .steps li.done strong { color: var(--muted); }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* Continue or start */
+.start{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px}
+.choice{display:flex;flex-direction:column;gap:6px;text-align:left;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px 18px;color:var(--ink);cursor:pointer;font:inherit}
+.choice:hover,.choice:focus-visible{border-color:var(--accent);outline:none}
+.choice strong{font-size:15px}.choice span{color:var(--muted);font-size:13px;line-height:1.45}
+.choice code{color:var(--ink)}
+@media (max-width:720px){.start{grid-template-columns:1fr}}
+.btn.save{border-color:var(--accent);color:var(--accent)}
+.message{flex-basis:100%;margin-top:8px;padding:8px 12px;border-radius:8px;font-size:13px;border:1px solid var(--line);background:var(--card)}
+.message.ok{border-color:#2f57b0}.message.warn{border-color:var(--accent);color:var(--accent)}
+.message .btn.link{margin-left:8px}
+.tag.new{background:rgba(245,165,36,.14);color:var(--accent);border-color:rgba(245,165,36,.4)}
+.note-ok{color:var(--muted);margin-top:2px}
+tr.sub-row td{padding-top:4px;padding-bottom:4px;font-size:12px}
+tr.editing td{background:rgba(91,141,239,.06)}
