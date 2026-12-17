@@ -1,6 +1,6 @@
 {
   "name": "statement-to-dashboard",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Bank CSV exports from several banks and currencies in; clean transactions, money in and out by month, and an Excel file out. Runs in the browser; nothing is uploaded.",
   "license": "MIT",
   "author": "Harshal Sahetiya",

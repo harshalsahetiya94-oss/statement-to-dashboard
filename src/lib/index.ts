@@ -5,3 +5,4 @@ export * from "./export.js";
 export * from "./table.js";
 export * from "./money.js";
 export * from "./xlsx.js";
+export * from "./report.js";

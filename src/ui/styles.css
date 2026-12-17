@@ -64,3 +64,20 @@ footer { margin-top: 30px; font-size: 12px; color: var(--muted); }
 .eyebrow { display: flex; align-items: center; gap: 8px; }
 .eyebrow img { border-radius: 5px; }
 td.nw { white-space: nowrap; }
+.explain { color: var(--muted); font-size: 12.5px; margin: -6px 0 12px; line-height: 1.45; max-width: 860px; }
+.card .note { font-size: 11.5px; color: var(--muted); margin-top: 2px; }
+.stepno { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: #16254a; color: #b7c9f2; font-size: 11px; font-weight: 700; margin-right: 8px; vertical-align: 1px; flex: none; }
+.steps { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; margin-bottom: 14px; }
+.steps-head { display: flex; align-items: baseline; gap: 12px; margin-bottom: 10px; }
+.steps-head h2 { font-size: 15px; margin: 0; }
+.steps-head .btn.link { margin-left: auto; font-size: 13px; }
+.steps ol { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+@media (max-width: 900px) { .steps ol { grid-template-columns: 1fr 1fr; } }
+@media (max-width: 560px) { .steps ol { grid-template-columns: 1fr; } }
+.steps li { display: flex; gap: 2px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: #0a1120; font-size: 13px; }
+.steps li p { margin: 4px 0 0; color: var(--muted); font-size: 12.5px; line-height: 1.45; }
+.steps li.now { border-color: var(--accent); }
+.steps li.now .stepno { background: var(--accent); color: #0b0f18; }
+.steps li.done .stepno { background: #1d3a6e; color: #e6ebf5; }
+.steps li.done strong { color: var(--muted); }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }

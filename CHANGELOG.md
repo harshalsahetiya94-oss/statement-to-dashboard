@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.3.0 — 17 Dec 2026
+
+**How to use it**
+- A four-step guide at the top of the app (load, name and set rates, check and tidy, export) that marks the step you're on. It can be hidden; the choice is remembered.
+- A step-by-step "How to use it" section in the README, including how to get a CSV from your bank.
+
+**Clearer labels**
+- Every chart, card and table says what it counts and in which currency.
+- Months read "May 2026", not "2026-05". The chart's axes are labelled.
+- Cards carry a one-line note ("all accounts, transfers left out", "money in minus money out").
+- Column names say what they hold: "Rate to EUR", "Rows read", "Dates covered", "Original amount", "Next expected".
+
+**Offline dashboard**
+- "Export offline dashboard" saves one `.html` file with the dashboard and the data inside. It opens without internet and has the summary, the monthly chart, each account by month, spend by category, recurring payments, and the full transactions table with search, filters and a CSV download. The rates used are printed on it.
+
+**Fixes**
+- Category rules match at the start of a word. Before, `bp` (petrol) matched inside `GBP`, so a transfer in pounds was filed under Fuel.
+- Money moved between your own accounts is filed as Transfers, unless you set your own rule.
+- "Transport for London" is recognised as Transport.
+
+Tests: 34 → 44.
+
 ## 0.2.0 — 17 Dec 2026
 
 **Several accounts, several currencies, many months**

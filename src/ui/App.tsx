@@ -4,7 +4,7 @@ import {
   parseStatement, mergeStatements, categoriseAll, categoriseOne, mergeRules, DEFAULT_RULES, CATEGORIES,
   byCategory, topMerchants, recurring, summary, toCleanCsv, toJson, toXlsx, XLSX_MIME,
   makeManualTransaction, applyEdits, filterTransactions, totals, MANUAL_SOURCE,
-  accountNameFromFile, convertAll, currenciesIn, trend, accountTotals, monthlyByAccount,
+  accountNameFromFile, convertAll, currenciesIn, trend, accountTotals, monthlyByAccount, monthLabel, toOfflineHtml,
   type Transaction, type ParseResult, type Rule, type Account, type FxSetup, type Converted, type Direction,
 } from "../lib";
 import "./styles.css";
@@ -115,6 +115,11 @@ export default function App() {
 
   const empty = files.length === 0 && added.length === 0;
   const months = trendRows.map((r) => r.month);
+  const periodLabel = month === "all" ? (months.length ? `${monthLabel(months[0])} to ${monthLabel(months[months.length - 1])}` : "") : monthLabel(month);
+  function exportOffline() {
+    const stamp = new Date().toISOString().slice(0, 10);
+    download(`dashboard-${stamp}.html`, toOfflineHtml(converted, { base: fx.base, rates: fx.rates }), "text/html");
+  }
 
   return (
     <div className="wrap">
@@ -127,6 +132,8 @@ export default function App() {
         <div className="privacy"><span className="dot" />Runs entirely in your browser. Nothing is uploaded.</div>
       </header>
 
+      <Steps loaded={!empty} accounts={accounts.length} missingRates={missingRates} />
+
       <div className={`drop${over ? " over" : ""}`}
         onDragOver={(e) => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)}
         onDrop={(e) => { e.preventDefault(); setOver(false); readFiles(e.dataTransfer.files); }}
@@ -137,6 +144,8 @@ export default function App() {
       </div>
       <div className="row" style={{ marginTop: 10 }}>
         <button className="btn primary" onClick={(e) => { e.stopPropagation(); loadSample(); }}>Try it with sample data</button>
+        {!empty && <span className="muted" style={{ fontSize: 13, marginLeft: 8 }}><span className="stepno">4</span>Export</span>}
+        {!empty && <button className="btn" title="One .html file with the dashboard and your data inside. Opens without internet." onClick={exportOffline}>Export offline dashboard</button>}
         {!empty && <button className="btn" onClick={() => download("transactions.xlsx", toXlsx(converted, { base: fx.base }), XLSX_MIME)}>Export to Excel</button>}
         {!empty && <button className="btn" onClick={() => download("transactions-clean.csv", toCleanCsv(converted), "text/csv")}>Export CSV</button>}
         {!empty && <button className="btn" onClick={() => download("transactions.json", toJson(converted), "application/json")}>Export JSON</button>}
@@ -148,9 +157,9 @@ export default function App() {
         <>
           <div className="grid2" style={{ marginTop: 14 }}>
             <div className="panel">
-              <h2>Accounts</h2>
+              <h2><span className="stepno">2</span>Accounts <span className="hint">one per file; type a name you'll recognise</span></h2>
               <table>
-                <thead><tr><th>Account</th><th>Currency</th><th className="num">Rows</th><th>Covers</th></tr></thead>
+                <thead><tr><th>Account name</th><th>Currency</th><th className="num">Rows read</th><th>Dates covered</th></tr></thead>
                 <tbody>
                   {accounts.map((a) => {
                     const f = files.find((x) => x.name === a.source);
@@ -173,7 +182,7 @@ export default function App() {
               {merged.duplicatesRemoved > 0 && <div className="muted small-note" style={{ marginTop: 8 }}>{merged.duplicatesRemoved} duplicate row{merged.duplicatesRemoved === 1 ? "" : "s"} removed across files.</div>}
             </div>
             <div className="panel">
-              <h2>Currencies <span className="hint">everything is added up in one base currency</span></h2>
+              <h2><span className="stepno">2</span>Currencies <span className="hint">everything is added up in one base currency</span></h2>
               <div className="toolbar">
                 <label>Base currency <select value={fx.base} onChange={(e) => setFx((f) => ({ ...f, base: e.target.value }))}>
                   {[...new Set([fx.base, ...COMMON, ...currencies])].map((c) => <option key={c}>{c}</option>)}
@@ -181,7 +190,7 @@ export default function App() {
               </div>
               {currencies.length > 1 ? (
                 <table>
-                  <thead><tr><th>Currency</th><th>Rate</th><th className="num">Rows</th></tr></thead>
+                  <thead><tr><th>Currency</th><th>Rate to {fx.base}</th><th className="num">Rows in it</th></tr></thead>
                   <tbody>{currencies.filter((c) => c !== fx.base).map((c) => (
                     <tr key={c}>
                       <td><span className="tag">{c}</span></td>
@@ -201,18 +210,19 @@ export default function App() {
           </div>
 
           <div className="panel">
-            <h2>Money in and out, month by month <span className="hint">all accounts in {fx.base}; transfers between your own accounts left out</span></h2>
+            <h2><span className="stepno">3</span>Money in and out, month by month</h2>
+            <p className="explain">Bars: money in and money out each month, all accounts together, in {fx.base}. Line: the running net (in minus out, added up month by month). Transfers between your own accounts are left out, so they don't count as income or spending.</p>
             {trendRows.length ? (
-              <ResponsiveContainer width="100%" height={280}>
-                <ComposedChart data={trendRows} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
+              <ResponsiveContainer width="100%" height={290}>
+                <ComposedChart data={trendRows} margin={{ top: 8, right: 12, left: 12, bottom: 0 }}>
                   <CartesianGrid stroke={C.grid} vertical={false} />
-                  <XAxis dataKey="month" fontSize={12} tick={{ fill: C.tick }} stroke={C.grid} />
-                  <YAxis fontSize={12} width={64} tick={{ fill: C.tick }} stroke={C.grid} />
-                  <Tooltip contentStyle={tooltipStyle} formatter={(v: number) => money(v, fx.base)} cursor={{ fill: "rgba(91,141,239,0.08)" }} />
+                  <XAxis dataKey="month" fontSize={12} tick={{ fill: C.tick }} stroke={C.grid} tickFormatter={(m: string) => monthLabel(m, true)} />
+                  <YAxis fontSize={12} width={64} tick={{ fill: C.tick }} stroke={C.grid} tickFormatter={(v: number) => v.toLocaleString()} label={{ value: fx.base, angle: -90, position: "insideLeft", fill: C.tick, fontSize: 12, dx: -6 }} />
+                  <Tooltip contentStyle={tooltipStyle} labelFormatter={(m: string) => monthLabel(m)} formatter={(v: number) => money(v, fx.base)} cursor={{ fill: "rgba(91,141,239,0.08)" }} />
                   <Legend wrapperStyle={{ fontSize: 12, color: C.tick }} />
                   <ReferenceLine y={0} stroke={C.grid} />
-                  <Bar dataKey="in" name="In" fill={C.in} isAnimationActive={ANIMATE} radius={[3, 3, 0, 0]} />
-                  <Bar dataKey="out" name="Out" fill={C.out} isAnimationActive={ANIMATE} radius={[3, 3, 0, 0]} />
+                  <Bar dataKey="in" name="Money in" fill={C.in} isAnimationActive={ANIMATE} radius={[3, 3, 0, 0]} />
+                  <Bar dataKey="out" name="Money out" fill={C.out} isAnimationActive={ANIMATE} radius={[3, 3, 0, 0]} />
                   <Line dataKey="cumulative" isAnimationActive={ANIMATE} name="Running net" stroke={C.net} strokeWidth={2} dot={{ r: 3, fill: C.net }} />
                 </ComposedChart>
               </ResponsiveContainer>
@@ -220,29 +230,31 @@ export default function App() {
           </div>
 
           <div className="toolbar">
-            <label>Period <select value={month} onChange={(e) => setMonth(e.target.value)}>
-              <option value="all">All ({months.length} month{months.length === 1 ? "" : "s"})</option>
-              {months.map((m) => <option key={m} value={m}>{m}</option>)}
+            <label>Show the figures below for <select value={month} onChange={(e) => setMonth(e.target.value)}>
+              <option value="all">All months ({months.length})</option>
+              {months.map((m) => <option key={m} value={m}>{monthLabel(m)}</option>)}
             </select></label>
+            <span className="muted">{periodLabel}</span>
           </div>
 
           <div className="cards">
-            <div className="card"><div className="k">Money in</div><div className="v in"><span className="cur">{fx.base}</span>{money(sum.totalIn, null)}</div></div>
-            <div className="card"><div className="k">Money out</div><div className="v out"><span className="cur">{fx.base}</span>{money(sum.totalOut, null)}</div></div>
-            <div className="card"><div className="k">Net</div><div className="v"><span className="cur">{fx.base}</span>{money(sum.net, null)}</div></div>
-            <div className="card"><div className="k">Accounts</div><div className="v">{accounts.length}</div></div>
-            <div className="card"><div className="k">Transactions</div><div className="v">{sum.count}</div></div>
-            <div className="card"><div className="k">Uncategorised</div><div className="v">{sum.uncategorised}</div></div>
+            <div className="card"><div className="k">Money in</div><div className="v in"><span className="cur">{fx.base}</span>{money(sum.totalIn, null)}</div><div className="note">all accounts, transfers left out</div></div>
+            <div className="card"><div className="k">Money out</div><div className="v out"><span className="cur">{fx.base}</span>{money(sum.totalOut, null)}</div><div className="note">all accounts, transfers left out</div></div>
+            <div className="card"><div className="k">Net</div><div className="v"><span className="cur">{fx.base}</span>{money(sum.net, null)}</div><div className="note">money in minus money out</div></div>
+            <div className="card"><div className="k">Accounts</div><div className="v">{accounts.length}</div><div className="note">{currencies.length} currenc{currencies.length === 1 ? "y" : "ies"}</div></div>
+            <div className="card"><div className="k">Transactions</div><div className="v">{sum.count}</div><div className="note">{sum.transfers} are transfers</div></div>
+            <div className="card"><div className="k">Uncategorised</div><div className="v">{sum.uncategorised}</div><div className="note">spending with no category yet</div></div>
           </div>
 
           <div className="grid2">
             <div className="panel">
-              <h2>By account, by month <span className="hint">net change in {fx.base}, transfers included</span></h2>
+              <h2>Each account, month by month</h2>
+              <p className="explain">How much each account went up (positive) or down (negative) in the month, in {fx.base}. Transfers between your own accounts count here, because they move money from one bank to another.</p>
               <div style={{ overflowX: "auto" }}>
                 <table>
-                  <thead><tr><th>Month</th>{byBank.accounts.map((a) => <th key={a} className="num">{a}</th>)}<th className="num">All</th></tr></thead>
+                  <thead><tr><th>Month</th>{byBank.accounts.map((a) => <th key={a} className="num">{a}</th>)}<th className="num">All accounts</th></tr></thead>
                   <tbody>
-                    {byBank.rows.map((r) => <tr key={r.month}><td>{r.month}</td>{byBank.accounts.map((a) => <td key={a} className={`num ${r.byAccount[a] < 0 ? "out" : ""}`}>{money(r.byAccount[a], null)}</td>)}<td className={`num strong ${r.total < 0 ? "out" : ""}`}>{money(r.total, null)}</td></tr>)}
+                    {byBank.rows.map((r) => <tr key={r.month}><td className="nw">{monthLabel(r.month)}</td>{byBank.accounts.map((a) => <td key={a} className={`num ${r.byAccount[a] < 0 ? "out" : ""}`}>{money(r.byAccount[a], null)}</td>)}<td className={`num strong ${r.total < 0 ? "out" : ""}`}>{money(r.total, null)}</td></tr>)}
                   </tbody>
                   <tfoot><tr><td>Total in</td>{byBank.accounts.map((a) => <td key={a} className="num">{money(bankTotals.find((b) => b.account === a)?.in ?? 0, null)}</td>)}<td className="num">{money(bankTotals.reduce((s, b) => s + b.in, 0), null)}</td></tr>
                     <tr><td>Total out</td>{byBank.accounts.map((a) => <td key={a} className="num">{money(bankTotals.find((b) => b.account === a)?.out ?? 0, null)}</td>)}<td className="num">{money(bankTotals.reduce((s, b) => s + b.out, 0), null)}</td></tr></tfoot>
@@ -250,11 +262,12 @@ export default function App() {
               </div>
             </div>
             <div className="panel">
-              <h2>Where it went {month !== "all" && <span className="tag">{month}</span>}</h2>
+              <h2>Where the money went <span className="tag">{periodLabel}</span></h2>
+              <p className="explain">Spending by category, all accounts, in {fx.base}. Hover a bar for the amount and its share of all spending.</p>
               {cats.length ? (
                 <ResponsiveContainer width="100%" height={Math.max(220, cats.length * 26)}>
-                  <BarChart data={cats} layout="vertical" margin={{ top: 4, right: 40, left: 8, bottom: 0 }}>
-                    <XAxis type="number" fontSize={12} tick={{ fill: C.tick }} stroke={C.grid} /><YAxis type="category" dataKey="category" width={120} fontSize={12} tick={{ fill: C.tick }} stroke={C.grid} />
+                  <BarChart data={cats} layout="vertical" margin={{ top: 4, right: 40, left: 8, bottom: 12 }}>
+                    <XAxis type="number" fontSize={12} tick={{ fill: C.tick }} stroke={C.grid} tickFormatter={(v: number) => v.toLocaleString()} label={{ value: `Spend (${fx.base})`, position: "insideBottom", offset: -8, fill: C.tick, fontSize: 12 }} /><YAxis type="category" dataKey="category" width={120} fontSize={12} tick={{ fill: C.tick }} stroke={C.grid} />
                     <Tooltip contentStyle={tooltipStyle} cursor={{ fill: "rgba(91,141,239,0.08)" }} formatter={(v: number, _n, p) => [`${money(v, fx.base)} (${p.payload.share}%)`, "Spend"]} />
                     <Bar dataKey="total" isAnimationActive={ANIMATE} radius={[0, 3, 3, 0]}>{cats.map((_c, i) => <Cell key={i} fill={SCALE[i % SCALE.length]} />)}</Bar>
                   </BarChart>
@@ -265,23 +278,26 @@ export default function App() {
 
           <div className="grid2">
             <div className="panel">
-              <h2>Recurring payments <span className="hint">same merchant, steady amount, steady rhythm</span></h2>
+              <h2>Recurring payments</h2>
+              <p className="explain">The same merchant, a steady amount, at a steady weekly, monthly or yearly rhythm. “Per year” is the typical amount times the number of payments a year, in {fx.base}.</p>
               {recur.length ? (
-                <table><thead><tr><th>Merchant</th><th>Every</th><th className="num">Amount</th><th className="num">Per year</th><th>Next</th></tr></thead>
+                <table><thead><tr><th>Merchant</th><th>Every</th><th className="num">Typical amount</th><th className="num">Per year</th><th>Next expected</th></tr></thead>
                   <tbody>{recur.map((r) => <tr key={r.merchant}><td>{r.merchant}{r.category && <span className="tag">{r.category}</span>}</td><td className="nw">{r.cadence === "weekly" ? "week" : r.cadence === "monthly" ? "month" : "year"} ×{r.count}</td><td className="num">{money(r.amount, fx.base)}</td><td className="num">{money(r.annualised, fx.base)}</td><td className="nw">{r.nextExpected}</td></tr>)}</tbody></table>
               ) : <div className="empty">Nothing recurring found yet. Three or more months of statements make this useful.</div>}
             </div>
             <div className="panel">
-              <h2>Top merchants {month !== "all" && <span className="tag">{month}</span>}</h2>
+              <h2>Top merchants <span className="tag">{periodLabel}</span></h2>
+              <p className="explain">Where you spent the most, all accounts, in {fx.base}. “Visits” is the number of payments.</p>
               {merchants.length ? (
-                <table><thead><tr><th>Merchant</th><th>Category</th><th className="num">Visits</th><th className="num">Total</th></tr></thead>
+                <table><thead><tr><th>Merchant</th><th>Category</th><th className="num">Visits</th><th className="num">Total ({fx.base})</th></tr></thead>
                   <tbody>{merchants.map((m) => <tr key={m.merchant}><td>{m.merchant}</td><td>{m.category || <span className="muted">—</span>}</td><td className="num">{m.count}</td><td className="num">{money(m.total, fx.base)}</td></tr>)}</tbody></table>
               ) : <div className="empty">No spending in this period.</div>}
             </div>
           </div>
 
           <div className="panel">
-            <h2>Transactions <span className="hint">add a row, remove a row, filter; change a category and tick “remember” to teach it the merchant</span></h2>
+            <h2><span className="stepno">3</span>Transactions</h2>
+            <p className="explain">Every row from every account, newest first. Add a payment the files missed (cash, say), remove one with ×, and narrow the list with the boxes. Change a category and keep “remember” ticked to teach it that merchant.</p>
             <AddRow accounts={accounts} base={fx.base} currencies={[...new Set([fx.base, ...currencies, ...COMMON])]} seq={added.length} onAdd={addRow} />
             <div className="toolbar">
               <input type="text" placeholder="Search merchant, description, category" value={query} onChange={(e) => setQuery(e.target.value)} style={{ minWidth: 240 }} aria-label="Search" />
@@ -302,7 +318,7 @@ export default function App() {
             </div>
             <div style={{ overflowX: "auto" }}>
               <table>
-                <thead><tr><th>Date</th><th>Account</th><th>Merchant</th><th>Category</th><th className="num">Amount ({fx.base})</th><th className="num">Original</th><th></th></tr></thead>
+                <thead><tr><th>Date</th><th>Account</th><th>Merchant</th><th>Category</th><th className="num">Amount ({fx.base})</th><th className="num" title="The amount in the account's own currency, when it isn't the base currency">Original amount</th><th><span className="sr">Remove</span></th></tr></thead>
                 <tbody>
                   {visible.slice(0, 400).map((t) => <Row key={t.id} t={t} base={fx.base} unpriced={missingRates.includes(t.originalCurrency)} rules={rules} onSet={setCategory} onRemove={removeRow} />)}
                 </tbody>
@@ -315,6 +331,35 @@ export default function App() {
       )}
       <footer>Open source, MIT. Built by Harshal Sahetiya with Claude Code. Categories, rates and your own corrections stay in this browser only.</footer>
     </div>
+  );
+}
+
+const GUIDE_KEY = "std.guide.hidden.v1";
+
+/** The four steps, with the one you're on highlighted. Can be hidden; the choice is remembered. */
+function Steps({ loaded, accounts, missingRates }: { loaded: boolean; accounts: number; missingRates: string[] }) {
+  const [hidden, setHidden] = useState<boolean>(() => load(GUIDE_KEY, false));
+  useEffect(() => save(GUIDE_KEY, hidden), [hidden]);
+  const steps = [
+    { title: "Load your statements", body: "From each bank's website or app, download the transactions as CSV. Drop the files in the box below, one file per account. No files yet? Try the sample.", done: loaded },
+    { title: "Name accounts, set rates", body: missingRates.length ? `Give each account a name you'll recognise. Pick the currency you think in, then type a rate for ${missingRates.join(", ")}.` : "Give each account a name you'll recognise. Pick the currency you think in; if an account is in another currency, type its rate.", done: loaded && missingRates.length === 0 },
+    { title: "Check and tidy", body: "Read the month-by-month view. In the transactions table, fix a category, add a cash payment, or remove a row that doesn't belong.", done: false },
+    { title: "Export", body: "Excel to work on the numbers. Offline dashboard for one file that opens anywhere, without internet, with your data inside.", done: false },
+  ];
+  const current = steps.findIndex((s) => !s.done);
+  if (hidden) return <div className="row" style={{ marginBottom: 12 }}><button className="btn link" onClick={() => setHidden(false)}>Show how to use it</button></div>;
+  return (
+    <section className="steps" aria-label="How to use it">
+      <div className="steps-head"><h2>How to use it</h2><span className="muted small-note">{loaded ? `${accounts} account${accounts === 1 ? "" : "s"} loaded` : "four steps, about two minutes"}</span><button className="btn link" onClick={() => setHidden(true)}>Hide</button></div>
+      <ol>
+        {steps.map((s, i) => (
+          <li key={i} className={s.done ? "done" : i === current ? "now" : ""} aria-current={i === current ? "step" : undefined}>
+            <span className="stepno">{s.done ? "✓" : i + 1}</span>
+            <div><strong>{s.title}</strong><p>{s.body}</p></div>
+          </li>
+        ))}
+      </ol>
+    </section>
   );
 }
 

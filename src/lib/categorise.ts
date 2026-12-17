@@ -28,7 +28,7 @@ export const DEFAULT_RULES: Rule[] = [
   // dining
   ...["nero", "starbucks", "costa", "cafe", "café", "coffee", "deliveroo", "just eat", "uber eats", "doordash", "grubhub", "zomato", "swiggy", "restaurant", "trattoria", "pizza", "bakery", "burger", "mcdonald", "kfc", "subway", "nando", "wagamama", "pret", "greggs", "dominos", "domino's", "chipotle", "bistro", "kitchen", "diner", "sushi", "noodle", "takeaway", "bar ", "pub "].map((k) => B(k, "Dining & coffee")),
   // transport
-  ...["leap", "irish rail", "dublin bus", "bus eireann", "bus éireann", "luas", "dart ", "uber", "bolt", "freenow", "free now", "taxi", "lyft", "tfl", "oyster", "trainline", "national rail", "ryanair", "aer lingus", "easyjet", "british airways", "lufthansa", "klm", "air france", "emirates", "etihad", "flight", "parking", "toll", "eflow", "ola", "rapido", "irctc", "metro"].map((k) => B(k, "Transport")),
+  ...["leap", "irish rail", "dublin bus", "bus eireann", "bus éireann", "luas", "dart ", "uber", "bolt", "freenow", "free now", "taxi", "lyft", "tfl", "transport for london", "oyster", "trainline", "national rail", "ryanair", "aer lingus", "easyjet", "british airways", "lufthansa", "klm", "air france", "emirates", "etihad", "flight", "parking", "toll", "eflow", "ola", "rapido", "irctc", "metro"].map((k) => B(k, "Transport")),
   ...["circle k", "applegreen", "maxol", "top oil", "petrol", "fuel", "shell", "esso", "bp ", "texaco", "diesel", "chevron", "exxon", "hpcl", "bharat petroleum", "indian oil"].map((k) => B(k, "Fuel")),
   // housing & utilities
   ...["rent", "mortgage", "landlord", "letting", "property management", "management fee", "airbnb"].map((k) => B(k, "Housing")),
@@ -57,12 +57,22 @@ export const DEFAULT_RULES: Rule[] = [
   ...["salary", "payroll", "wages", "dividend", "refund", "reimbursement", "tax refund", "revenue", "hmrc", "social welfare", "child benefit", "pension"].map((k) => B(k, "Income")),
 ];
 
+/** True when `k` appears in `hay` at the start of a word, so "bp " matches "BP Station" but not "GBP ". */
+function startsWord(hay: string, k: string): boolean {
+  for (let i = hay.indexOf(k); i >= 0; i = hay.indexOf(k, i + 1)) {
+    if (i === 0 || !/[\p{L}\p{N}]/u.test(hay[i - 1])) return true;
+  }
+  return false;
+}
+
 export function categoriseOne(t: Transaction, rules: Rule[] = DEFAULT_RULES): { category: string; rule: Rule | null } {
   const hay = `${t.merchant} ${t.description}`.toLowerCase();
   let best: Rule | null = null;
   for (const r of rules) {
     const k = r.keyword.toLowerCase();
-    if (!k || !hay.includes(k)) continue;
+    if (!k || !startsWord(hay, k)) continue;
+    // Money moving between your own accounts is a transfer, whatever words it carries, unless you said otherwise.
+    if (t.isTransfer && r.source !== "user") continue;
     if (!best) { best = r; continue; }
     const userWins = r.source === "user" && best.source !== "user";
     const longer = r.source === best.source && k.length > best.keyword.length;

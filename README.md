@@ -14,6 +14,21 @@ Nothing is uploaded. The page makes no network requests once it has loaded.
 
 ![Dashboard with two accounts in two currencies, a month-by-month trend and spend by category](docs/screenshot-dashboard.png)
 
+## How to use it
+
+About two minutes. The app shows the same four steps at the top and marks the one you're on.
+
+1. **Get your statements.** On each bank's website or app, find the transactions or statements page and download them as **CSV** (sometimes labelled "Excel" or "spreadsheet"; PDF won't work). One file per account; a few months in each file is ideal.
+2. **Load them.** Open the app and drop the files into the box, or click it to choose them. Each file becomes an account.
+3. **Name accounts, set rates.** Give each account a name you'll recognise. Pick your base currency, the one you think in. If an account is in another currency, type its rate (for example `1 GBP = 1.17 EUR`). Until you do, that account's rows are listed but left out of the totals.
+4. **Check and tidy.** Read the month-by-month chart and the account table. In the transactions table, fix any category that's wrong (keep *remember* ticked and it learns the merchant), add a cash payment the banks don't know about, or remove a row that doesn't belong.
+5. **Export.** Choose what you need:
+   - **Offline dashboard:** one `.html` file with the dashboard and your data inside. It opens in any browser without internet, so you can keep it with the month's paperwork or send it to someone you'd show your statements to.
+   - **Excel:** a workbook to keep working on the numbers.
+   - **CSV or JSON:** for other tools.
+
+Nothing you load leaves your computer. Close the tab, or press **Clear**, and the page forgets the files. It remembers only your category rules, rates and settings.
+
 ## Why I built it
 
 Every bank exports its own CSV: dates day-first or month-first, amounts as `1.234,56` or `(45.00)` or `45.00 DR`, the shop name buried in `POS TESCO STORES 4321 12AUG26`. With more than one bank, or money in more than one currency, seeing a month as a whole means cleaning and matching files by hand before you can look at anything.
@@ -46,6 +61,10 @@ CSV and JSON exports are there too.
 
 ![The transactions table with add, remove and filters](docs/screenshot-table.png)
 
+**Saves an offline dashboard.** One `.html` file, about 50 KB for a few hundred rows, with everything inside: the summary, the month-by-month chart, each account by month, spend by category, recurring payments, and the full transactions table with search, filters and a CSV download of the rows you filtered. It loads nothing from the internet, needs no install, and prints cleanly. The rates you used are written on it, so whoever opens it can check the conversion.
+
+![The offline dashboard file opened in a browser](docs/screenshot-offline.png)
+
 ## How it decides
 
 Every decision is a plain function in `src/lib/`, with tests in `tests/`.
@@ -59,6 +78,7 @@ Every decision is a plain function in `src/lib/`, with tests in `tests/`.
 | Is it recurring? | Three or more payments to one merchant, within 15% of the usual amount, at a steady weekly, monthly or yearly gap. |
 | Is it a duplicate? | Same date, direction, amount and merchant in two different files. Two identical coffees in one file are both kept. |
 | What currency is a row in? | The file's currency column; if there isn't one, the currency you set for that account. |
+| Which category? | Keyword rules matched at the start of a word, so `bp` (the petrol station) never matches inside `GBP`. Your own rules win; then the longer keyword. Money moved between your own accounts is filed as Transfers. |
 
 The library is TypeScript with no runtime dependencies. The Excel file is written by hand (an `.xlsx` is a zip of small XML files), so there is no spreadsheet package to trust. The app is React and Vite. There is a small command-line tool in `bin/`.
 
@@ -98,14 +118,14 @@ const xlsx = toXlsx(converted, { base: "EUR" });  // Uint8Array, write it to a .
 ## Status
 
 - It works: app, library and command line. I built it for my own accounts and then rebuilt it as a standalone tool.
-- 34 tests: nine bank formats, overlapping files, recurring payments, the table, currency conversion, and the Excel file (unzipped and checked). All passing on 17 Dec 2026. Run them with `npm test`.
+- 44 tests: nine bank formats, overlapping files, recurring payments, category matching, the table, currency conversion, the Excel file (unzipped and checked) and the offline dashboard (checked to load nothing from the internet). All passing on 17 Dec 2026. Run them with `npm test`.
 - No users or usage numbers to report; there are none.
 - Rates are one per currency, not one per day. That is fine for a monthly picture; it is not accounting-grade revaluation.
 - If your bank's export isn't read correctly, see [CONTRIBUTING.md](CONTRIBUTING.md). A header row and two made-up lines are all I need.
 
 ## Privacy
 
-Your files are read by the page in your browser and go nowhere else. There is no server, no account, no analytics, and no exchange-rate lookup. The browser keeps two things in `localStorage`: your category rules (`std.rules.v1`) and your base currency and rates (`std.fx.v1`). **Clear** empties the page.
+Your files are read by the page in your browser and go nowhere else. There is no server, no account, no analytics, and no exchange-rate lookup. The browser keeps three small things in `localStorage`: your category rules (`std.rules.v1`), your base currency and rates (`std.fx.v1`), and whether you hid the step guide (`std.guide.hidden.v1`). Your transactions are never stored by the page; to keep them, export the offline dashboard or Excel. **Clear** empties the page.
 
 ## Licence
 
