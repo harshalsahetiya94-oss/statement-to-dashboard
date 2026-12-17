@@ -19,6 +19,7 @@
 
 **Look**
 - Black and navy with an amber accent; a logo and favicon.
+- Link previews: an `og:image` card for LinkedIn and other sites, in `public/social-preview.png`.
 - `?sample` in the address opens the app with the sample data loaded. `?still` turns off chart animation, for screenshots.
 - Sample data is now two made-up accounts, EUR and GBP, with transfers between them.
 

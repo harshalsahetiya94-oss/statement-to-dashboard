@@ -10,6 +10,8 @@ Load the CSV exports from each of your bank accounts. Statement to Dashboard rea
 
 Nothing is uploaded. The page makes no network requests once it has loaded.
 
+**[Open it with sample data →](https://harshalsahetiya94-oss.github.io/statement-to-dashboard/?sample)**
+
 ![Dashboard with two accounts in two currencies, a month-by-month trend and spend by category](docs/screenshot-dashboard.png)
 
 ## Why I built it
